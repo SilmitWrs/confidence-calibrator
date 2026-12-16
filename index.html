@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Confidence Calibrator: how well do you know what you know?</title>
+<meta name="description" content="Answer true/false questions and state how confident you are. See your calibration curve, Brier score and overconfidence bias, then track predicted versus actual exam scores.">
+<style>
+:root{--bg:#f8f6fb;--card:#fff;--ink:#1d1a26;--mut:#625d72;--line:#e1ddea;--acc:#5b3fa0;--acc2:#8b6fd0;--ok:#2d7a4f;--bad:#b3402a;--soft:#efeaf8}
+@media (prefers-color-scheme:dark){:root{--bg:#14111b;--card:#1d1927;--ink:#ece8f4;--mut:#a59fb8;--line:#2e2940;--acc:#b39bf0;--acc2:#8b6fd0;--ok:#6cc58f;--bad:#f0907a;--soft:#262037}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header,main,footer{max-width:900px;margin:0 auto;padding:0 16px}
+header{padding-top:32px}
+h1{font-size:clamp(1.6rem,4vw,2.3rem);line-height:1.15;margin:0 0 8px}
+h2{font-size:1.2rem;margin:0 0 12px}
+.lead{color:var(--mut);max-width:64ch;margin:0 0 22px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px;margin-bottom:18px}
+.q{border-bottom:1px solid var(--line);padding:14px 0}
+.q:last-child{border:0}
+.q p{margin:0 0 8px;font-weight:600}
+.opts{display:flex;gap:16px;flex-wrap:wrap;align-items:center}
+.opts label{font-weight:500;display:flex;gap:6px;align-items:center}
+input[type=range]{accent-color:var(--acc2);min-width:160px}
+input[type=number],input[type=text]{padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font:inherit;width:100%}
+button{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:9px 14px;font:inherit;font-weight:600;cursor:pointer}
+@media (prefers-color-scheme:dark){button{color:#16111f}}
+button.sec{background:transparent;color:var(--acc);border:1px solid var(--acc)}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:12px 0}
+.kpi{border:1px solid var(--line);border-radius:10px;padding:12px}
+.kpi b{display:block;font-size:1.4rem;color:var(--acc);font-variant-numeric:tabular-nums}
+.kpi span{font-size:.85rem;color:var(--mut)}
+canvas{width:100%;height:auto;display:block}
+.fb{font-size:.9rem;margin-top:6px}
+.fb.ok{color:var(--ok)}.fb.bad{color:var(--bad)}
+.note{font-size:.85rem;color:var(--mut)}
+.msg{background:var(--soft);padding:12px 14px;border-radius:8px;margin-top:10px}
+table{width:100%;border-collapse:collapse;font-size:.93rem}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left}
+.g3{display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:8px;align-items:end}
+@media(max-width:560px){.g3{grid-template-columns:1fr 1fr}}
+label.l{display:block;font-weight:600;font-size:.85rem;margin-bottom:3px}
+footer{padding:12px 16px 40px;color:var(--mut);font-size:.85rem}
+</style>
+</head>
+<body>
+<header>
+  <h1>Confidence Calibrator</h1>
+  <p class="lead">Believing in yourself helps, but only when your confidence matches reality. Answer 12 true/false questions, say how sure you are, and find out whether you tend to be overconfident, underconfident or well calibrated. Then track the same thing for real exams.</p>
+</header>
+<main>
+<section class="card" id="quiz" aria-labelledby="t1">
+  <h2 id="t1">1. The quiz</h2>
+  <p class="note">For each statement choose True or False, then slide to your confidence: 50% = pure guess, 100% = certain.</p>
+  <div id="qs"></div>
+  <div class="row"><button id="score">Score me</button><button class="sec" id="reset">Start over</button></div>
+</section>
+
+<section class="card" id="res" hidden aria-labelledby="t2">
+  <h2 id="t2">2. Your calibration</h2>
+  <div class="kpis" id="kp"></div>
+  <canvas id="cal" width="760" height="420" role="img" aria-label="Calibration plot: stated confidence versus actual accuracy"></canvas>
+  <p class="note">Each dot is a confidence band. The diagonal is perfect calibration. Dots below it mean you were more confident than your accuracy justified. With only 12 questions the dots are noisy, so use them as a prompt for reflection.</p>
+  <div class="msg" id="interp" aria-live="polite"></div>
+  <details><summary>Questions you missed</summary><div id="missed"></div></details>
+</section>
+
+<section class="card" aria-labelledby="t3">
+  <h2 id="t3">3. Exam predictions: your real-world calibration</h2>
+  <p class="note">Before each test, write your predicted score. Afterwards, add the actual score. A consistent gap shows a systematic bias.</p>
+  <div class="g3">
+    <div><label class="l" for="sub">Subject</label><input type="text" id="sub" placeholder="e.g. Physics"></div>
+    <div><label class="l" for="pred">Predicted %</label><input type="number" id="pred" min="0" max="100"></div>
+    <div><label class="l" for="act">Actual %</label><input type="number" id="act" min="0" max="100"></div>
+    <div><button id="addE">Add</button></div>
+  </div>
+  <div style="overflow-x:auto;margin-top:12px"><table id="et"><thead><tr><th>Subject</th><th>Predicted</th><th>Actual</th><th>Gap</th><th></th></tr></thead><tbody></tbody></table></div>
+  <div class="msg" id="eint" hidden></div>
+  <p class="note">Stored only in this browser.</p>
+</section>
+</main>
+<footer>
+Built for Syntax Hacks 2026. Code written with AI assistance (Claude). Metrics: the Brier score is the mean squared difference between stated probability and outcome (Brier, 1950; lower is better, 0.25 equals always answering 50%). Calibration and overconfidence research: Lichtenstein, Fischhoff &amp; Phillips (1982); self-efficacy: Bandura (1997). Educational tool, not a diagnosis.
+</footer>
+<script>
+(function(){
+"use strict";
+var $=function(i){return document.getElementById(i)};
+function css(v){return getComputedStyle(document.documentElement).getPropertyValue(v).trim()}
+var Q=[
+["The Great Wall of China is easily visible to the naked eye from the Moon.",false,"False. It is far too narrow to be seen from the Moon."],
+["Water boils at a lower temperature at high altitude than at sea level.",true,"True. Lower air pressure means a lower boiling point."],
+["Humans use only about 10% of their brains.",false,"False. Imaging shows activity throughout the brain."],
+["Sound travels faster in water than in air.",true,"True. Roughly four times faster, because water is denser and less compressible."],
+["The Sahara is the largest hot desert in the world.",true,"True. Only the polar deserts are larger."],
+["Lightning never strikes the same place twice.",false,"False. Tall structures such as the Empire State Building are hit many times a year."],
+["A typical adult human skeleton has 206 bones.",true,"True."],
+["Mount Kilimanjaro is in Kenya.",false,"False. It is in Tanzania."],
+["Bats are blind.",false,"False. All bat species can see, and many also echolocate."],
+["Light in a vacuum travels at about 300,000 kilometres per second.",true,"True (299,792 km/s)."],
+["Goldfish have a memory of only about three seconds.",false,"False. Experiments show they can remember for weeks or months."],
+["Venus is the hottest planet in the solar system.",true,"True. Its thick CO₂ atmosphere traps heat, making it hotter than Mercury."]
+];
+var order=Q.map(function(_,i){return i});
+function shuffle(a){for(var i=a.length-1;i>0;i--){var j=Math.floor(Math.random()*(i+1));var t=a[i];a[i]=a[j];a[j]=t}return a}
+function build(){
+  shuffle(order);
+  $("qs").innerHTML=order.map(function(qi,n){
+    return '<div class="q"><p>'+(n+1)+'. '+Q[qi][0]+'</p><div class="opts"><label><input type="radio" name="a'+qi+'" value="1"> True</label><label><input type="radio" name="a'+qi+'" value="0"> False</label>'+
+    '<label>Confidence <input type="range" min="50" max="100" step="5" value="50" id="c'+qi+'" aria-label="Confidence for question '+(n+1)+'"> <output id="o'+qi+'">50%</output></label></div></div>'}).join("");
+  order.forEach(function(qi){var r=$("c"+qi);r.oninput=function(){$("o"+qi).textContent=r.value+"%"}});
+  $("res").hidden=true;
+}
+function score(){
+  var items=[];
+  for(var qi=0;qi<Q.length;qi++){
+    var s=document.querySelector('input[name="a'+qi+'"]:checked');
+    if(!s){alert_("Please answer all 12 questions.");return}
+    var ans=s.value==="1",conf=+$("c"+qi).value/100;
+    items.push({qi:qi,ok:ans===Q[qi][1],conf:conf});
+  }
+  show(items);
+}
+function alert_(t){var m=$("res");m.hidden=false;$("kp").innerHTML="";$("interp").textContent=t;$("missed").innerHTML="";var c=$("cal");c.getContext("2d").clearRect(0,0,c.width,c.height)}
+function metrics(items){
+  var n=items.length,acc=items.reduce(function(s,x){return s+(x.ok?1:0)},0)/n,conf=items.reduce(function(s,x){return s+x.conf},0)/n;
+  var brier=items.reduce(function(s,x){var p=x.conf,o=x.ok?1:0;return s+Math.pow(p-o,2)},0)/n;
+  return {n:n,acc:acc,conf:conf,bias:conf-acc,brier:brier};
+}
+function show(items){
+  var m=metrics(items);$("res").hidden=false;
+  var k=[["Accuracy",Math.round(m.acc*100)+"%"],["Average confidence",Math.round(m.conf*100)+"%"],["Bias (confidence − accuracy)",(m.bias>=0?"+":"")+Math.round(m.bias*100)+" pts"],["Brier score",m.brier.toFixed(3)]];
+  $("kp").innerHTML=k.map(function(x){return '<div class="kpi"><b>'+x[1]+'</b><span>'+x[0]+'</span></div>'}).join("");
+  var msg;
+  if(m.bias>0.08)msg="You were <b>overconfident</b>: you felt more certain than your results justified. Useful habit: before checking an answer, ask 'what would make me wrong?'";
+  else if(m.bias<-0.08)msg="You were <b>underconfident</b>: you knew more than you gave yourself credit for. Useful habit: note each time your first instinct was right.";
+  else msg="Your confidence was <b>close to your accuracy</b> on this quiz. Try the exam tracker below to see whether that holds for real tests.";
+  msg+=" A Brier score of "+m.brier.toFixed(3)+" is "+(m.brier<0.25?"better":"not better")+" than always answering with 50% confidence (0.250).";
+  $("interp").innerHTML=msg;
+  $("missed").innerHTML=items.filter(function(x){return !x.ok}).map(function(x){return '<p><b>'+Q[x.qi][0]+'</b><br>'+Q[x.qi][2]+' (you said '+Math.round(x.conf*100)+'% sure)</p>'}).join("")||"<p>None, all correct.</p>";
+  plot(items);
+  $("res").scrollIntoView({behavior:"smooth"});
+}
+function plot(items){
+  var cv=$("cal"),g=cv.getContext("2d"),W=cv.width,H=cv.height,mg={l:56,r:20,t:16,b:46};g.clearRect(0,0,W,H);
+  var X=function(v){return mg.l+(v-50)/50*(W-mg.l-mg.r)},Y=function(v){return mg.t+(1-v/100)*(H-mg.t-mg.b)};
+  g.strokeStyle=css("--line");g.fillStyle=css("--mut");g.font="13px system-ui";
+  for(var v=0;v<=100;v+=25){g.beginPath();g.moveTo(mg.l,Y(v));g.lineTo(W-mg.r,Y(v));g.stroke();g.fillText(v+"%",10,Y(v)+4)}
+  [50,60,70,80,90,100].forEach(function(v){g.fillText(v+"%",X(v)-12,H-mg.b+18)});
+  g.fillText("Stated confidence",W/2-45,H-8);g.save();g.translate(14,H/2+30);g.rotate(-Math.PI/2);g.fillText("Actual accuracy",0,0);g.restore();
+  g.setLineDash([6,5]);g.strokeStyle=css("--mut");g.beginPath();g.moveTo(X(50),Y(50));g.lineTo(X(100),Y(100));g.stroke();g.setLineDash([]);
+  var bands=[[50,60],[65,75],[80,100]].map(function(b){return {lo:b[0],hi:b[1],items:items.filter(function(x){return x.conf*100>=b[0]&&x.conf*100<=b[1]})}});
+  g.fillStyle=css("--acc");
+  bands.forEach(function(b){if(!b.items.length)return;var c=b.items.reduce(function(s,x){return s+x.conf},0)/b.items.length*100,a=b.items.filter(function(x){return x.ok}).length/b.items.length*100;
+    g.beginPath();g.arc(X(c),Y(a),5+b.items.length*1.5,0,7);g.fill();g.fillStyle=css("--ink");g.fillText("n="+b.items.length,X(c)+12,Y(a)-8);g.fillStyle=css("--acc")});
+}
+$("score").onclick=score;$("reset").onclick=build;
+
+/* exam tracker */
+var KEY="calib.exams.v1",ex=[];
+try{ex=JSON.parse(localStorage.getItem(KEY)||"[]")}catch(e){ex=[]}
+function sv(){try{localStorage.setItem(KEY,JSON.stringify(ex))}catch(e){}}
+function esc(s){return String(s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
+function renderE(){
+  var tb=document.querySelector("#et tbody");
+  tb.innerHTML=ex.map(function(e,i){var g=e.p-e.a;return "<tr><td>"+esc(e.s)+"</td><td>"+e.p+"%</td><td>"+e.a+"%</td><td>"+(g>0?"+":"")+g+"</td><td><button class='sec' data-i='"+i+"' aria-label='Delete'>×</button></td></tr>"}).join("");
+  tb.querySelectorAll("button").forEach(function(b){b.onclick=function(){ex.splice(+b.dataset.i,1);sv();renderE()}});
+  var el=$("eint");
+  if(ex.length<3){el.hidden=false;el.textContent="Add at least 3 exams to see your average gap.";return}
+  var mean=ex.reduce(function(s,e){return s+(e.p-e.a)},0)/ex.length;
+  el.hidden=false;
+  el.innerHTML="Average gap: <b>"+(mean>0?"+":"")+mean.toFixed(1)+" points</b> over "+ex.length+" exams. "+(mean>5?"You tend to <b>overestimate</b> your results. Try predicting after a practice test instead of from memory.":mean<-5?"You tend to <b>underestimate</b> your results. Your preparation is working better than it feels.":"Your predictions are close to your results.");
+}
+$("addE").onclick=function(){
+  var p=parseFloat($("pred").value),a=parseFloat($("act").value),s=$("sub").value.trim();
+  if(!s||!isFinite(p)||!isFinite(a)||p<0||p>100||a<0||a>100){$("eint").hidden=false;$("eint").textContent="Enter a subject and both scores between 0 and 100.";return}
+  ex.push({s:s,p:Math.round(p),a:Math.round(a)});sv();renderE();$("sub").value=$("pred").value=$("act").value="";
+};
+build();renderE();
+window.__cc={metrics:metrics};
+})();
+</script>
+</body>
+</html>
